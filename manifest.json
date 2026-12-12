@@ -1,0 +1,17 @@
+{
+  "name": "Derflyn's Luggage — BagShop POS",
+  "short_name": "BagShop POS",
+  "description": "Offline-first POS, inventory, and 5-hour auto-backup desktop app for Derflyn's Luggage.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f6f8f6",
+  "theme_color": "#163d31",
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
