@@ -1,9 +1,12 @@
-/* Derflyn's Luggage — BagShop POS (Netlify + Supabase Two-Way Sync Controller) */
+/* Derflyn's Luggage — BagShop POS (GitHub Pages + Supabase Two-Way Sync Controller) */
 (function () {
   let currentUser = null;
   let currentPage = 'dashboard';
   let currentReceiptId = null;
   let editProductId = null;
+  let debtorPaymentTargetId = null;
+  let debtorHistoryTargetId = null;
+  let debtorsShowAll = false;
   let reportFilter = {
     mode: 'all',
     date: new Date().toISOString().slice(0, 10),
@@ -32,7 +35,6 @@
       const e = endDt.toISOString().slice(0, 10);
       return { start: s + ' 00:00:00', end: e + ' 23:59:59', label: `Week: ${s} to ${e}` };
     }
-    // month
     const y = dt.getUTCFullYear();
     const m = dt.getUTCMonth();
     const startDt = new Date(Date.UTC(y, m, 1));
@@ -96,6 +98,7 @@
       renderCurrentPage();
     });
   }
+
   let deferredInstallPrompt = null;
   const cart = {};
 
@@ -136,7 +139,7 @@
   function canAccess(page, user) {
     if (page === 'account' || page === 'backup') return true;
     if (user.role === 'owner') return true;
-    if (user.role === 'staff') return ['dashboard', 'pos', 'sales', 'receipt'].includes(page);
+    if (user.role === 'staff') return ['dashboard', 'pos', 'sales', 'debtors', 'receipt'].includes(page);
     return ['dashboard', 'stock'].includes(page);
   }
 
@@ -153,7 +156,7 @@
     await addOne('backup_logs', {
       backup_type: `local (${reason})`,
       status: 'success',
-      details: `Saved local snapshot (${snapshot.tables.products.length} products, ${snapshot.tables.sales.length} sales)`,
+      details: `Saved local snapshot (${snapshot.tables.products.length} products, ${snapshot.tables.sales.length} sales, ${snapshot.tables.debtors.length} debtors)`,
       created_at: ts
     });
 
@@ -196,7 +199,7 @@
 
     const salesItems = [['dashboard', 'Overview']];
     if (currentUser.role !== 'warehouse') {
-      salesItems.push(['pos', 'New sale'], ['sales', 'Sales history']);
+      salesItems.push(['pos', 'New sale'], ['sales', 'Sales history'], ['debtors', 'Debtors']);
     }
     groups.push(['Sales & POS', salesItems]);
 
@@ -236,6 +239,8 @@
     currentPage = page;
     if (extra.receiptId !== undefined) currentReceiptId = extra.receiptId;
     if (extra.editProductId !== undefined) editProductId = extra.editProductId;
+    if (extra.debtorPayId !== undefined) debtorPaymentTargetId = extra.debtorPayId;
+    if (extra.debtorHistId !== undefined) debtorHistoryTargetId = extra.debtorHistId;
     renderNav();
     await renderCurrentPage();
   }
@@ -246,15 +251,17 @@
 
     if (currentPage === 'dashboard') {
       titleEl.textContent = 'Overview';
-      const [products, sales, bset] = await Promise.all([getAll('products'), getAll('sales'), getOne('backup_settings', 1)]);
+      const [products, sales, debtors, bset] = await Promise.all([
+        getAll('products'), getAll('sales'), getAll('debtors'), getOne('backup_settings', 1)
+      ]);
       const today = ghanaNowStr().slice(0, 10);
       const todaySales = sales.filter((s) => (s.sale_date || '').startsWith(today));
       const todaySum = todaySales.reduce((a, b) => a + Number(b.total_amount || 0), 0);
       const totalUnits = products.reduce((a, b) => a + Number(b.stock_quantity || 0), 0);
+      const totalDebt = debtors.reduce((a, d) => a + Number(d.balance || 0), 0);
       const low = products.filter((p) => Number(p.stock_quantity) <= Number(p.alert_level || 5))
         .sort((a, b) => a.stock_quantity - b.stock_quantity).slice(0, 8);
 
-      // Last 7 days bar chart data
       const days = [];
       for (let i = 6; i >= 0; i--) {
         const d = new Date(Date.now() - i * 86400000);
@@ -277,7 +284,7 @@
         <div class="grid stats">
           <div class="card"><div class="stat-label">Today's Sales</div><div class="stat-value">${money(todaySum)}</div><div class="muted">${todaySales.length} receipt(s)</div></div>
           <div class="card"><div class="stat-label">Products / Units</div><div class="stat-value">${products.length}</div><div class="muted">${totalUnits} total units</div></div>
-          <div class="card"><div class="stat-label">Last Local Save</div><div class="stat-value" style="font-size:15px">${esc((bset && bset.last_local_backup) || 'Pending')}</div><div class="muted">Every ${(bset && bset.auto_interval_hours) || 5}h automatic</div></div>
+          <div class="card"><div class="stat-label">Debtors Owed</div><div class="stat-value">${money(totalDebt)}</div><div class="muted">${debtors.filter((d) => Number(d.balance || 0) > 0).length} owing customer(s)</div></div>
           <div class="card"><div class="stat-label">Last Cloud Backup</div><div class="stat-value" style="font-size:15px">${esc((bset && bset.last_online_backup) || 'Not yet')}</div><div class="muted">${navigator.onLine ? 'Connected' : 'Offline Mode'}</div></div>
         </div>
         <div class="panel">
@@ -294,7 +301,10 @@
 
     if (currentPage === 'pos') {
       titleEl.textContent = 'Point of sale';
-      const products = (await getAll('products')).filter((p) => p.stock_quantity > 0).sort((a, b) => a.product_name.localeCompare(b.product_name));
+      const [allProducts, allDebtors] = await Promise.all([getAll('products'), getAll('debtors')]);
+      const products = allProducts.filter((p) => p.stock_quantity > 0).sort((a, b) => a.product_name.localeCompare(b.product_name));
+      const debtors = [...allDebtors].sort((a, b) => a.customer_name.localeCompare(b.customer_name));
+
       root.innerHTML = `
         <div class="title-row"><div><h1>New sale</h1><p>Select products to add them to the receipt.</p></div></div>
         <div class="pos-layout">
@@ -313,8 +323,35 @@
             <h3>Current sale</h3>
             <div id="pos-cart"><p class="muted">Choose a product to get started.</p></div>
             <div class="cart-total"><span>Total</span><span id="pos-total">GH₵ 0.00</span></div>
-            <label>Sale type<select id="pos-sale-type"><option value="retail">Retail</option><option value="wholesale">Wholesale</option></select></label>
-            <button class="button primary wide" id="pos-checkout" type="button" disabled>Complete sale</button>
+            <div style="display:grid;gap:10px">
+              <label>Sale type<select id="pos-sale-type"><option value="retail">Retail</option><option value="wholesale">Wholesale</option></select></label>
+              <label>Payment
+                <select id="pos-pay-mode">
+                  <option value="paid">Full Payment (Cash / MoMo)</option>
+                  <option value="credit">Credit / Part Payment (Debtor)</option>
+                </select>
+              </label>
+            </div>
+            <div id="pos-credit-box" class="credit-box hidden">
+              <label>Customer (Debtor)
+                <select id="pos-debtor-sel">
+                  <option value="__new__">+ New Customer / Debtor</option>
+                  ${debtors.map((d) => `<option value="${d.id}">${esc(d.customer_name)}${d.phone ? ' (' + esc(d.phone) + ')' : ''} · Owes ${money(d.balance)}</option>`).join('')}
+                </select>
+              </label>
+              <div id="pos-new-debtor-fields" style="display:grid;gap:8px">
+                <label>Customer Name<input id="pos-cust-name" placeholder="Enter customer full name"></label>
+                <label>Phone Number<input id="pos-cust-phone" placeholder="e.g. 0241234567"></label>
+              </div>
+              <label>Amount Paid Now (GH₵)
+                <input id="pos-paid-now" type="number" min="0" step="0.01" value="0.00">
+              </label>
+              <div class="credit-summary">
+                <span>Added to Debt:</span>
+                <strong id="pos-debt-added">GH₵ 0.00</strong>
+              </div>
+            </div>
+            <button class="button primary wide" id="pos-checkout" type="button" disabled style="margin-top:12px">Complete sale</button>
           </section>
         </div>`;
 
@@ -322,7 +359,21 @@
       const cartEl = document.getElementById('pos-cart');
       const totalEl = document.getElementById('pos-total');
       const saleTypeEl = document.getElementById('pos-sale-type');
+      const payModeEl = document.getElementById('pos-pay-mode');
+      const creditBox = document.getElementById('pos-credit-box');
+      const debtorSel = document.getElementById('pos-debtor-sel');
+      const newDebtorFields = document.getElementById('pos-new-debtor-fields');
+      const paidNowEl = document.getElementById('pos-paid-now');
+      const debtAddedEl = document.getElementById('pos-debt-added');
       const checkoutBtn = document.getElementById('pos-checkout');
+
+      let currentCartTotal = 0;
+
+      function updateDebtPreview() {
+        const paid = Math.max(0, Number(paidNowEl.value || 0));
+        const owed = Math.max(0, currentCartTotal - paid);
+        debtAddedEl.textContent = money(owed);
+      }
 
       function renderCart() {
         const ids = Object.keys(cart);
@@ -331,6 +382,8 @@
         if (!ids.length) {
           cartEl.innerHTML = '<p class="muted">Choose a product to get started.</p>';
           totalEl.textContent = 'GH₵ 0.00';
+          currentCartTotal = 0;
+          updateDebtPreview();
           checkoutBtn.disabled = true;
           return;
         }
@@ -349,9 +402,20 @@
             <button type="button" data-rm="${id}" style="border:0;background:none;color:#b34136;font-size:18px">×</button>
           </div>`;
         }).join('');
+        currentCartTotal = total;
         totalEl.textContent = money(total);
+        updateDebtPreview();
         checkoutBtn.disabled = !ok;
       }
+
+      payModeEl.addEventListener('change', () => {
+        creditBox.classList.toggle('hidden', payModeEl.value !== 'credit');
+        updateDebtPreview();
+      });
+      debtorSel.addEventListener('change', () => {
+        newDebtorFields.classList.toggle('hidden', debtorSel.value !== '__new__');
+      });
+      paidNowEl.addEventListener('input', updateDebtPreview);
 
       document.getElementById('pos-grid').addEventListener('click', (e) => {
         const tile = e.target.closest('.product-tile');
@@ -374,7 +438,9 @@
           const row = cartEl.querySelector(`[data-row="${k}"] strong`);
           if (row) row.textContent = v ? money(pr * cart[k].quantity) : 'GH₵ 0.00';
         });
+        currentCartTotal = total;
         totalEl.textContent = money(total);
+        updateDebtPreview();
         checkoutBtn.disabled = !ok;
       });
       cartEl.addEventListener('change', (e) => {
@@ -392,10 +458,12 @@
         const q = e.target.value.toLowerCase();
         document.querySelectorAll('#pos-grid .product-tile').forEach((t) => { t.hidden = !t.dataset.search.includes(q); });
       });
+
       checkoutBtn.addEventListener('click', async () => {
         const ids = Object.keys(cart);
         if (!ids.length) return;
         const st = saleTypeEl.value;
+        const payMode = payModeEl.value;
         let total = 0;
         const lineItems = [];
         for (const id of ids) {
@@ -410,17 +478,84 @@
           total += subtotal;
           lineItems.push({ prod, qty: it.quantity, unitPrice, subtotal });
         }
-        const saleSyncId = makeSyncId('sale');
+        total = Number(total.toFixed(2));
+
+        let debtorId = null;
+        let debtorSyncId = null;
+        let customerName = null;
+        let paymentStatus = 'paid';
+        let amountPaid = total;
+        let balanceDue = 0;
+
         const tsIso = ghanaIsoNow();
+
+        if (payMode === 'credit') {
+          const paidNow = Number(Number(paidNowEl.value || 0).toFixed(2));
+          if (!Number.isFinite(paidNow) || paidNow < 0) {
+            showNotice('Enter a valid amount paid now (0 or more).', true);
+            return;
+          }
+          if (paidNow >= total) {
+            showNotice('Amount paid covers the full total. Switch Payment to Full Payment instead.', true);
+            return;
+          }
+          balanceDue = Number((total - paidNow).toFixed(2));
+          amountPaid = paidNow;
+          paymentStatus = paidNow > 0 ? 'partial' : 'credit';
+
+          if (debtorSel.value === '__new__') {
+            const cname = document.getElementById('pos-cust-name').value.trim();
+            const cphone = document.getElementById('pos-cust-phone').value.trim();
+            if (!cname) {
+              showNotice('Please enter the customer name for this credit sale.', true);
+              return;
+            }
+            debtorSyncId = makeSyncId('deb');
+            debtorId = await addOne('debtors', {
+              sync_id: debtorSyncId,
+              customer_name: cname,
+              phone: cphone,
+              notes: '',
+              total_debt: balanceDue,
+              total_paid: 0,
+              balance: balanceDue,
+              created_at: tsIso,
+              updated_at: tsIso
+            });
+            customerName = cname;
+          } else {
+            const existingDebtor = await getOne('debtors', Number(debtorSel.value));
+            if (!existingDebtor) {
+              showNotice('Selected debtor not found.', true);
+              return;
+            }
+            existingDebtor.total_debt = Number((Number(existingDebtor.total_debt || 0) + balanceDue).toFixed(2));
+            existingDebtor.balance = Number((Number(existingDebtor.balance || 0) + balanceDue).toFixed(2));
+            existingDebtor.updated_at = tsIso;
+            await putOne('debtors', existingDebtor);
+            debtorId = existingDebtor.id;
+            debtorSyncId = existingDebtor.sync_id;
+            customerName = existingDebtor.customer_name;
+          }
+        }
+
+        const saleSyncId = makeSyncId('sale');
         const saleId = await addOne('sales', {
           sync_id: saleSyncId,
           sold_by: currentUser.id,
           sold_by_sync_id: currentUser.sync_id || null,
           sale_type: st,
-          total_amount: Number(total.toFixed(2)),
+          total_amount: total,
+          payment_status: paymentStatus,
+          amount_paid: amountPaid,
+          balance_due: balanceDue,
+          debtor_id: debtorId,
+          debtor_sync_id: debtorSyncId,
+          customer_name: customerName,
           sale_date: ghanaNowStr(),
           updated_at: tsIso
         });
+
         for (const li of lineItems) {
           await addOne('sales_items', {
             sync_id: makeSyncId('si'),
@@ -448,9 +583,256 @@
       const [sales, users] = await Promise.all([getAll('sales'), getAll('users')]);
       const uMap = Object.fromEntries(users.map((u) => [u.id, u.name]));
       sales.sort((a, b) => b.id - a.id);
-      root.innerHTML = `<div class="panel"><h3>Recent Sales</h3><div class="table-wrap"><table><thead><tr><th>ID</th><th>Date (GMT)</th><th>Sold By</th><th>Type</th><th>Total</th><th></th></tr></thead><tbody>
-        ${sales.map((s) => `<tr><td>#${s.id}</td><td>${esc(s.sale_date)}</td><td>${esc(uMap[s.sold_by] || 'Staff')}</td><td><span class="badge">${esc(s.sale_type)}</span></td><td><strong>${money(s.total_amount)}</strong></td><td><button class="button small secondary" onclick="window.__receipt(${s.id})">Receipt</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No sales yet.</td></tr>'}
+      root.innerHTML = `<div class="panel"><h3>Recent Sales</h3><div class="table-wrap"><table><thead><tr><th>ID</th><th>Date (GMT)</th><th>Customer</th><th>Sold By</th><th>Type</th><th>Total</th><th>Status</th><th></th></tr></thead><tbody>
+        ${sales.map((s) => {
+          const bal = Number(s.balance_due || 0);
+          const badge = bal > 0
+            ? `<span class="badge ${s.payment_status === 'partial' ? 'low' : 'err'}">Owes ${money(bal)}</span>`
+            : '<span class="badge ok">Paid</span>';
+          return `<tr><td>#${s.id}</td><td>${esc(s.sale_date)}</td><td>${esc(s.customer_name || 'Walk-in')}</td><td>${esc(uMap[s.sold_by] || 'Staff')}</td><td><span class="badge">${esc(s.sale_type)}</span></td><td><strong>${money(s.total_amount)}</strong></td><td>${badge}</td><td><button class="button small secondary" onclick="window.__receipt(${s.id})">Receipt</button></td></tr>`;
+        }).join('') || '<tr><td colspan="8" class="muted">No sales yet.</td></tr>'}
       </tbody></table></div></div>`;
+      return;
+    }
+
+    if (currentPage === 'debtors') {
+      titleEl.textContent = 'Debtors';
+      const [allDebtors, allPayments, allSales, users] = await Promise.all([
+        getAll('debtors'), getAll('debtor_payments'), getAll('sales'), getAll('users')
+      ]);
+      const uMap = Object.fromEntries(users.map((u) => [u.id, u.name]));
+      const dMapBySync = Object.fromEntries(allDebtors.map((d) => [d.sync_id, d]));
+      const dMapById = Object.fromEntries(allDebtors.map((d) => [d.id, d]));
+
+      allDebtors.sort((a, b) => Number(b.balance || 0) - Number(a.balance || 0) || a.customer_name.localeCompare(b.customer_name));
+      allPayments.sort((a, b) => b.id - a.id);
+
+      const totalOutstanding = allDebtors.reduce((a, d) => a + Number(d.balance || 0), 0);
+      const activeCount = allDebtors.filter((d) => Number(d.balance || 0) > 0).length;
+      const totalRepaid = allDebtors.reduce((a, d) => a + Number(d.total_paid || 0), 0);
+      const clearedCount = allDebtors.filter((d) => Number(d.balance || 0) <= 0).length;
+
+      const payTarget = debtorPaymentTargetId ? allDebtors.find((d) => d.id === debtorPaymentTargetId) : null;
+      const histTarget = debtorHistoryTargetId ? allDebtors.find((d) => d.id === debtorHistoryTargetId) : null;
+
+      let paymentPanelHtml = '';
+      if (payTarget) {
+        paymentPanelHtml = `
+          <div class="panel print-hide" style="border-color:var(--orange);background:#fffdf9">
+            <h3>Record Debt Payment — ${esc(payTarget.customer_name)}</h3>
+            <p class="muted" style="margin:-6px 0 12px">Phone: ${esc(payTarget.phone || 'N/A')} · Current Balance Owed: <strong style="color:var(--red)">${money(payTarget.balance)}</strong></p>
+            <form id="debtor-pay-form" class="form-grid">
+              <label>Amount Paid (GH₵)
+                <input id="dp-amt" type="number" min="0.01" max="${Number(payTarget.balance || 0)}" step="0.01" required placeholder="Enter amount to deduct">
+              </label>
+              <label>Payment Method
+                <select id="dp-method">
+                  <option value="Cash">Cash</option>
+                  <option value="MoMo">Mobile Money (MoMo)</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                </select>
+              </label>
+              <label class="full">Note (Optional)<input id="dp-note" placeholder="e.g. Part payment for suitcases"></label>
+              <div class="full" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+                <div>New Balance After Payment: <strong id="dp-after">${money(payTarget.balance)}</strong></div>
+                <div style="display:flex;gap:8px">
+                  <button class="button secondary" type="button" id="dp-cancel">Cancel</button>
+                  <button class="button primary" type="submit">Confirm Payment &amp; Deduct</button>
+                </div>
+              </div>
+            </form>
+          </div>`;
+      }
+
+      let histPanelHtml = '';
+      if (histTarget) {
+        const custSales = allSales.filter((s) =>
+          (histTarget.sync_id && s.debtor_sync_id === histTarget.sync_id) || s.debtor_id === histTarget.id
+        ).sort((a, b) => b.id - a.id);
+        const custPays = allPayments.filter((p) =>
+          (histTarget.sync_id && p.debtor_sync_id === histTarget.sync_id) || p.debtor_id === histTarget.id
+        ).sort((a, b) => b.id - a.id);
+
+        histPanelHtml = `
+          <div class="panel" style="border-color:var(--green)">
+            <div class="title-row" style="margin-bottom:12px">
+              <div>
+                <h3 style="margin:0">Customer Debt Statement — ${esc(histTarget.customer_name)}</h3>
+                <p class="muted" style="margin:4px 0 0">Phone: ${esc(histTarget.phone || 'N/A')} · Total Credit: ${money(histTarget.total_debt)} · Paid: ${money(histTarget.total_paid)} · <strong>Balance: ${money(histTarget.balance)}</strong></p>
+              </div>
+              <div class="print-hide" style="display:flex;gap:8px">
+                <button class="button small secondary" type="button" onclick="window.print()">🖨 Print Statement</button>
+                <button class="button small logout-button" type="button" id="dh-close">Close</button>
+              </div>
+            </div>
+            <h4 style="margin:12px 0 8px">Credit Purchases (${custSales.length})</h4>
+            <div class="table-wrap"><table><thead><tr><th>Date</th><th>Receipt</th><th>Total</th><th>Paid at Sale</th><th>Added to Debt</th></tr></thead><tbody>
+              ${custSales.map((s) => `<tr><td>${esc(s.sale_date)}</td><td><button class="button small secondary print-hide" onclick="window.__receipt(${s.id})">#${s.id}</button><span class="print-banner" style="border:0;margin:0;padding:0">#${s.id}</span></td><td>${money(s.total_amount)}</td><td>${money(s.amount_paid || 0)}</td><td><strong>${money(s.balance_due || 0)}</strong></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No credit sales linked (opening balance only).</td></tr>'}
+            </tbody></table></div>
+            <h4 style="margin:16px 0 8px">Payment Deductions (${custPays.length})</h4>
+            <div class="table-wrap"><table><thead><tr><th>Date</th><th>Amount Paid</th><th>Before</th><th>After</th><th>Method</th><th>Note</th></tr></thead><tbody>
+              ${custPays.map((p) => `<tr><td>${esc(String(p.payment_date || '').replace('T', ' ').slice(0, 19))}</td><td><strong style="color:var(--green)">- ${money(p.amount_paid)}</strong></td><td>${money(p.balance_before)}</td><td><strong>${money(p.balance_after)}</strong></td><td>${esc(p.payment_method)}</td><td>${esc(p.note || '')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No payments recorded yet.</td></tr>'}
+            </tbody></table></div>
+          </div>`;
+      }
+
+      const visibleDebtors = debtorsShowAll ? allDebtors : allDebtors.filter((d) => Number(d.balance || 0) > 0);
+
+      root.innerHTML = `
+        <div class="print-banner"><h2>Derflyn's Luggage — Debtors Report</h2><p class="muted">Location: Roman Hill-Central Market (Ksi) · Contact: 0551221332 · Printed ${esc(ghanaNowStr())}</p></div>
+        <div class="title-row">
+          <div><h1>Debtors &amp; Credit Sales</h1><p>Track customers who buy on credit and deduct payments against their name.</p></div>
+          <button class="button primary print-hide" onclick="window.print()">🖨 Print / Save as PDF</button>
+        </div>
+        <div class="grid stats">
+          <div class="card"><div class="stat-label">Total Outstanding Debt</div><div class="stat-value" style="color:var(--red)">${money(totalOutstanding)}</div><div class="muted">${activeCount} owing customer(s)</div></div>
+          <div class="card"><div class="stat-label">Total Repaid</div><div class="stat-value" style="color:var(--green)">${money(totalRepaid)}</div><div class="muted">${allPayments.length} payment(s)</div></div>
+          <div class="card"><div class="stat-label">Total Debtors</div><div class="stat-value">${allDebtors.length}</div><div class="muted">${clearedCount} fully cleared</div></div>
+          <div class="card"><div class="stat-label">Credit Sales</div><div class="stat-value">${allSales.filter((s) => Number(s.balance_due || 0) > 0).length}</div><div class="muted">Receipts on credit/partial</div></div>
+        </div>
+        ${paymentPanelHtml}
+        ${histPanelHtml}
+        <div class="panel print-hide">
+          <h3>Add Debtor / Opening Balance</h3>
+          <form id="add-debtor-form" class="form-grid">
+            <label>Customer Name<input id="deb-name" required placeholder="Full name"></label>
+            <label>Phone Number<input id="deb-phone" placeholder="e.g. 0241234567"></label>
+            <label>Initial Debt Amount (GH₵)<input id="deb-amt" type="number" min="0" step="0.01" value="0.00" required></label>
+            <label>Note<input id="deb-note" placeholder="Optional note"></label>
+            <div class="full"><button class="button primary" type="submit">Save Debtor</button></div>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="title-row" style="margin-bottom:12px">
+            <h3 style="margin:0">Customer Balances (${visibleDebtors.length})</h3>
+            <div class="print-hide" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <input id="deb-search" type="search" placeholder="Search name or phone..." style="width:210px">
+              <button class="button small ${!debtorsShowAll ? 'primary' : 'secondary'}" type="button" id="deb-filter-owing">Owing Only</button>
+              <button class="button small ${debtorsShowAll ? 'primary' : 'secondary'}" type="button" id="deb-filter-all">All Debtors</button>
+            </div>
+          </div>
+          <div class="table-wrap"><table><thead><tr><th>Customer</th><th>Phone</th><th>Total Credit</th><th>Total Paid</th><th>Balance Owed</th><th class="print-hide">Actions</th></tr></thead><tbody id="deb-tbody">
+            ${visibleDebtors.map((d) => {
+              const bal = Number(d.balance || 0);
+              return `<tr data-search="${esc((d.customer_name + ' ' + (d.phone || '')).toLowerCase())}">
+                <td><strong>${esc(d.customer_name)}</strong>${d.notes ? `<br><small class="muted">${esc(d.notes)}</small>` : ''}</td>
+                <td>${esc(d.phone || '-')}</td>
+                <td>${money(d.total_debt)}</td>
+                <td>${money(d.total_paid)}</td>
+                <td><span class="badge ${bal > 0 ? 'err' : 'ok'}">${bal > 0 ? money(bal) : 'Cleared'}</span></td>
+                <td class="print-hide" style="display:flex;gap:6px;flex-wrap:wrap">
+                  ${bal > 0 ? `<button class="button small primary" onclick="window.__payDebtor(${d.id})">Pay / Deduct</button>` : ''}
+                  <button class="button small secondary" onclick="window.__histDebtor(${d.id})">Statement</button>
+                </td>
+              </tr>`;
+            }).join('') || '<tr><td colspan="6" class="muted">No debtors found.</td></tr>'}
+          </tbody></table></div>
+        </div>
+        <div class="panel">
+          <h3>Recent Debt Payments</h3>
+          <div class="table-wrap"><table><thead><tr><th>Date</th><th>Customer</th><th>Paid</th><th>Before</th><th>After</th><th>Method</th><th>By</th></tr></thead><tbody>
+            ${allPayments.slice(0, 25).map((p) => {
+              const deb = (p.debtor_sync_id && dMapBySync[p.debtor_sync_id]) || dMapById[p.debtor_id];
+              return `<tr><td>${esc(String(p.payment_date || '').replace('T', ' ').slice(0, 19))}</td><td>${esc(deb ? deb.customer_name : 'Customer')}</td><td><strong style="color:var(--green)">- ${money(p.amount_paid)}</strong></td><td>${money(p.balance_before)}</td><td><strong>${money(p.balance_after)}</strong></td><td>${esc(p.payment_method)}</td><td>${esc(uMap[p.recorded_by] || '')}</td></tr>`;
+            }).join('') || '<tr><td colspan="7" class="muted">No debt payments recorded yet.</td></tr>'}
+          </tbody></table></div>
+        </div>`;
+
+      if (payTarget) {
+        const amtEl = document.getElementById('dp-amt');
+        const afterEl = document.getElementById('dp-after');
+        amtEl.addEventListener('input', () => {
+          const val = Math.max(0, Number(amtEl.value || 0));
+          afterEl.textContent = money(Math.max(0, Number(payTarget.balance || 0) - val));
+        });
+        document.getElementById('dp-cancel').addEventListener('click', () => {
+          debtorPaymentTargetId = null;
+          renderCurrentPage();
+        });
+        document.getElementById('debtor-pay-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const amt = Number(Number(amtEl.value || 0).toFixed(2));
+          const curBal = Number(payTarget.balance || 0);
+          if (!Number.isFinite(amt) || amt <= 0) {
+            showNotice('Enter a valid payment amount.', true);
+            return;
+          }
+          if (amt > curBal) {
+            showNotice(`Amount cannot exceed current debt (${money(curBal)}).`, true);
+            return;
+          }
+          const tsIso = ghanaIsoNow();
+          const newBal = Number((curBal - amt).toFixed(2));
+          payTarget.total_paid = Number((Number(payTarget.total_paid || 0) + amt).toFixed(2));
+          payTarget.balance = newBal;
+          payTarget.updated_at = tsIso;
+          await putOne('debtors', payTarget);
+
+          await addOne('debtor_payments', {
+            sync_id: makeSyncId('dpay'),
+            debtor_id: payTarget.id,
+            debtor_sync_id: payTarget.sync_id,
+            amount_paid: amt,
+            balance_before: curBal,
+            balance_after: newBal,
+            payment_method: document.getElementById('dp-method').value,
+            note: document.getElementById('dp-note').value.trim(),
+            recorded_by: currentUser.id,
+            recorded_by_sync_id: currentUser.sync_id || null,
+            payment_date: tsIso,
+            updated_at: tsIso
+          });
+
+          debtorPaymentTargetId = null;
+          showNotice(`Payment of ${money(amt)} deducted from ${payTarget.customer_name}. Remaining balance: ${money(newBal)}.`);
+          renderCurrentPage();
+        });
+      }
+
+      if (histTarget) {
+        document.getElementById('dh-close').addEventListener('click', () => {
+          debtorHistoryTargetId = null;
+          renderCurrentPage();
+        });
+      }
+
+      document.getElementById('add-debtor-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const name = document.getElementById('deb-name').value.trim();
+        const phone = document.getElementById('deb-phone').value.trim();
+        const amt = Number(Number(document.getElementById('deb-amt').value || 0).toFixed(2));
+        const note = document.getElementById('deb-note').value.trim();
+        if (!name) return;
+        const tsIso = ghanaIsoNow();
+        await addOne('debtors', {
+          sync_id: makeSyncId('deb'),
+          customer_name: name,
+          phone,
+          notes: note,
+          total_debt: amt,
+          total_paid: 0,
+          balance: amt,
+          created_at: tsIso,
+          updated_at: tsIso
+        });
+        showNotice(`Debtor "${name}" saved.`);
+        renderCurrentPage();
+      });
+
+      document.getElementById('deb-filter-owing').addEventListener('click', () => {
+        debtorsShowAll = false;
+        renderCurrentPage();
+      });
+      document.getElementById('deb-filter-all').addEventListener('click', () => {
+        debtorsShowAll = true;
+        renderCurrentPage();
+      });
+      document.getElementById('deb-search').addEventListener('input', (e) => {
+        const q = e.target.value.toLowerCase();
+        document.querySelectorAll('#deb-tbody tr[data-search]').forEach((tr) => {
+          tr.hidden = !tr.dataset.search.includes(q);
+        });
+      });
       return;
     }
 
@@ -464,18 +846,38 @@
       const pIdMap = Object.fromEntries(products.map((p) => [p.id, p.product_name]));
       const uMap = Object.fromEntries(users.map((u) => [u.id, u.name]));
       const items = allItems.filter((i) => (sale.sync_id && i.sale_sync_id === sale.sync_id) || i.sale_id === sale.id);
+      const isCredit = Number(sale.balance_due || 0) > 0 || sale.payment_status === 'credit' || sale.payment_status === 'partial';
+      const payLabel = sale.payment_status === 'credit' ? 'On Credit' : (sale.payment_status === 'partial' ? 'Part Payment' : 'Paid in Full');
+
       root.innerHTML = `
         <div class="print-hide" style="margin-bottom:14px;display:flex;gap:10px">
           <button class="button primary" onclick="window.print()">Print Receipt</button>
           <button class="button secondary" onclick="window.__go('pos')">New Sale</button>
         </div>
         <div class="receipt">
-          <div class="receipt-head"><h1>Derflyn's Luggage</h1><p class="muted">Official Sales Receipt · Ghana</p></div>
-          <div class="receipt-meta"><div><strong>Receipt:</strong> #${sale.id}</div><div><strong>Date:</strong> ${esc(sale.sale_date)}</div><div><strong>Type:</strong> ${esc(sale.sale_type)}</div><div><strong>Cashier:</strong> ${esc(uMap[sale.sold_by] || 'Staff')}</div></div>
+          <div class="receipt-head">
+            <h1>Derflyn's Luggage</h1>
+            <p class="muted" style="margin:2px 0">Location: Roman Hill-Central Market (Ksi)</p>
+            <p class="muted" style="margin:2px 0">Contact: 0551221332</p>
+            <p class="muted" style="margin:4px 0 0">Official Sales Receipt</p>
+          </div>
+          <div class="receipt-meta">
+            <div><strong>Receipt:</strong> #${sale.id}</div>
+            <div><strong>Date:</strong> ${esc(sale.sale_date)}</div>
+            <div><strong>Type:</strong> ${esc(sale.sale_type)}</div>
+            <div><strong>Cashier:</strong> ${esc(uMap[sale.sold_by] || 'Staff')}</div>
+            ${sale.customer_name ? `<div><strong>Customer:</strong> ${esc(sale.customer_name)}</div>` : ''}
+            <div><strong>Payment:</strong> ${esc(payLabel)}</div>
+          </div>
           <table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead><tbody>
             ${items.map((i) => `<tr><td>${esc((i.product_sync_id && pMap[i.product_sync_id]) || pIdMap[i.product_id] || 'Item')}</td><td>${i.quantity}</td><td>${money(i.unit_price)}</td><td>${money(i.subtotal)}</td></tr>`).join('')}
           </tbody></table>
           <div class="receipt-total"><span>Total</span><span>${money(sale.total_amount)}</span></div>
+          ${isCredit ? `
+            <div class="receipt-subrow"><span>Amount Paid</span><span>${money(sale.amount_paid || 0)}</span></div>
+            <div class="receipt-subrow"><strong>Balance Owed (Debt)</strong><strong>${money(sale.balance_due || 0)}</strong></div>
+          ` : ''}
+          <p class="muted" style="text-align:center;font-size:11px;margin:12px 0 0">Thank you for shopping with us!</p>
         </div>`;
       return;
     }
@@ -641,7 +1043,7 @@
 
     if (currentPage === 'reports') {
       titleEl.textContent = 'Activity reports';
-      const [allSales, allExps] = await Promise.all([getAll('sales'), getAll('expenditures')]);
+      const [allSales, allExps, allDebtors] = await Promise.all([getAll('sales'), getAll('expenditures'), getAll('debtors')]);
       const range = getFilterRange();
       const sales = allSales.filter((s) => inRange(s.sale_date, range));
       const exps = allExps.filter((x) => inRange(x.expenditure_date, range));
@@ -649,6 +1051,7 @@
       const totSales = sales.reduce((a, b) => a + Number(b.total_amount || 0), 0);
       const totExp = exps.reduce((a, b) => a + Number(b.amount || 0), 0);
       const net = totSales - totExp;
+      const totDebt = allDebtors.reduce((a, d) => a + Number(d.balance || 0), 0);
       const maxBar = Math.max(1, totSales, totExp, Math.abs(net));
 
       const retailTotal = sales.filter((s) => s.sale_type === 'retail').reduce((a, b) => a + Number(b.total_amount || 0), 0);
@@ -660,7 +1063,7 @@
       root.innerHTML = `
         <div class="print-banner"><h2>Derflyn's Luggage — Business Summary (${esc(range.label)})</h2><p class="muted">Printed ${esc(ghanaNowStr())} (Ghana Time)</p></div>
         <div class="title-row">
-          <div><h1>Business Summary</h1><p>Showing: <strong>${esc(range.label)}</strong></p></div>
+          <div><h1>Business Summary</h1><p>Showing: <strong>${esc(range.label)}</strong> · Outstanding Debtors: <strong>${money(totDebt)}</strong></p></div>
           <button class="button primary" onclick="window.print()">🖨 Print / Save as PDF</button>
         </div>
         ${renderFilterBar()}
@@ -895,6 +1298,8 @@
   window.__go = (p) => navigate(p);
   window.__receipt = (id) => navigate('receipt', { receiptId: id });
   window.__editProd = (id) => navigate('products', { editProductId: id });
+  window.__payDebtor = (id) => navigate('debtors', { debtorPayId: id, debtorHistId: null });
+  window.__histDebtor = (id) => navigate('debtors', { debtorHistId: id, debtorPayId: null });
   window.__setStock = async (id) => {
     const qty = Math.max(0, Number(document.getElementById(`adj-${id}`).value || 0));
     const p = await getOne('products', id);

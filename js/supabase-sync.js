@@ -1,6 +1,6 @@
 /* Two-Way Push & Pull Sync Engine for Supabase PostgREST (with Deletion Mirroring) */
 (function () {
-  const SYNC_TABLES = ['users', 'suppliers', 'products', 'sales', 'sales_items', 'stock_in', 'expenditures'];
+  const SYNC_TABLES = ['users', 'suppliers', 'products', 'debtors', 'sales', 'sales_items', 'debtor_payments', 'stock_in', 'expenditures'];
   const KNOWN_KEY = 'bagshop_known_remote_ids_v1';
 
   function cleanBaseUrl(url) {

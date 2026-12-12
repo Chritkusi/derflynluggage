@@ -1,13 +1,15 @@
-/* Local-first IndexedDB storage for Derflyn's Luggage (Netlify + Supabase Two-Way Sync) */
+/* Local-first IndexedDB storage for Derflyn's Luggage (Two-Way Sync) */
 const DB_NAME = 'bagshop-pos-v2';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORES = [
   'users',
   'suppliers',
   'products',
+  'debtors',
   'sales',
   'sales_items',
+  'debtor_payments',
   'stock_in',
   'expenditures',
   'backup_settings',
@@ -188,16 +190,16 @@ async function seedIfEmpty() {
       { id: 34, sync_id: 'seed-prod-34', product_name: 'SANZHENG MAT', category: 'SUITCASE', cost_price: 1400.00, selling_price: 1500.00, stock_quantity: 1, alert_level: 5, supplier_id: null, supplier_sync_id: null, created_at: '2026-12-05T12:05:40Z', updated_at: '2026-12-05T12:05:40Z' }
     ],
     sales: [
-      { id: 5,  sync_id: 'seed-sale-5',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 550.00,  sale_date: '2026-12-06 22:41:04', updated_at: '2026-12-06T22:41:04Z' },
-      { id: 6,  sync_id: 'seed-sale-6',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 540.00,  sale_date: '2026-12-06 23:05:27', updated_at: '2026-12-06T23:05:27Z' },
-      { id: 7,  sync_id: 'seed-sale-7',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 680.00,  sale_date: '2026-12-06 23:20:30', updated_at: '2026-12-06T23:20:30Z' },
-      { id: 8,  sync_id: 'seed-sale-8',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 550.00,  sale_date: '2026-12-06 23:21:01', updated_at: '2026-12-06T23:21:01Z' },
-      { id: 9,  sync_id: 'seed-sale-9',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 550.00,  sale_date: '2026-12-06 23:21:32', updated_at: '2026-12-06T23:21:32Z' },
-      { id: 10, sync_id: 'seed-sale-10', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 530.00,  sale_date: '2026-12-06 23:22:33', updated_at: '2026-12-06T23:22:33Z' },
-      { id: 11, sync_id: 'seed-sale-11', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 530.00,  sale_date: '2026-12-06 23:23:24', updated_at: '2026-12-06T23:23:24Z' },
-      { id: 12, sync_id: 'seed-sale-12', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 1120.00, sale_date: '2026-12-06 23:23:52', updated_at: '2026-12-06T23:23:52Z' },
-      { id: 13, sync_id: 'seed-sale-13', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 560.00,  sale_date: '2026-12-06 23:24:40', updated_at: '2026-12-06T23:24:40Z' },
-      { id: 14, sync_id: 'seed-sale-14', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 700.00,  sale_date: '2026-12-06 23:25:45', updated_at: '2026-12-06T23:25:45Z' }
+      { id: 5,  sync_id: 'seed-sale-5',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 550.00,  payment_status: 'paid', amount_paid: 550.00,  balance_due: 0.00, sale_date: '2026-12-06 22:41:04', updated_at: '2026-12-06T22:41:04Z' },
+      { id: 6,  sync_id: 'seed-sale-6',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 540.00,  payment_status: 'paid', amount_paid: 540.00,  balance_due: 0.00, sale_date: '2026-12-06 23:05:27', updated_at: '2026-12-06T23:05:27Z' },
+      { id: 7,  sync_id: 'seed-sale-7',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 680.00,  payment_status: 'paid', amount_paid: 680.00,  balance_due: 0.00, sale_date: '2026-12-06 23:20:30', updated_at: '2026-12-06T23:20:30Z' },
+      { id: 8,  sync_id: 'seed-sale-8',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 550.00,  payment_status: 'paid', amount_paid: 550.00,  balance_due: 0.00, sale_date: '2026-12-06 23:21:01', updated_at: '2026-12-06T23:21:01Z' },
+      { id: 9,  sync_id: 'seed-sale-9',  sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 550.00,  payment_status: 'paid', amount_paid: 550.00,  balance_due: 0.00, sale_date: '2026-12-06 23:21:32', updated_at: '2026-12-06T23:21:32Z' },
+      { id: 10, sync_id: 'seed-sale-10', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 530.00,  payment_status: 'paid', amount_paid: 530.00,  balance_due: 0.00, sale_date: '2026-12-06 23:22:33', updated_at: '2026-12-06T23:22:33Z' },
+      { id: 11, sync_id: 'seed-sale-11', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 530.00,  payment_status: 'paid', amount_paid: 530.00,  balance_due: 0.00, sale_date: '2026-12-06 23:23:24', updated_at: '2026-12-06T23:23:24Z' },
+      { id: 12, sync_id: 'seed-sale-12', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 1120.00, payment_status: 'paid', amount_paid: 1120.00, balance_due: 0.00, sale_date: '2026-12-06 23:23:52', updated_at: '2026-12-06T23:23:52Z' },
+      { id: 13, sync_id: 'seed-sale-13', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 560.00,  payment_status: 'paid', amount_paid: 560.00,  balance_due: 0.00, sale_date: '2026-12-06 23:24:40', updated_at: '2026-12-06T23:24:40Z' },
+      { id: 14, sync_id: 'seed-sale-14', sold_by: 12, sold_by_sync_id: 'seed-user-12', sale_type: 'wholesale', total_amount: 700.00,  payment_status: 'paid', amount_paid: 700.00,  balance_due: 0.00, sale_date: '2026-12-06 23:25:45', updated_at: '2026-12-06T23:25:45Z' }
     ],
     sales_items: [
       { id: 1,  sync_id: 'seed-si-1',  sale_id: 1,  sale_sync_id: 'seed-sale-1',  product_id: 1,  product_sync_id: 'seed-prod-1',  quantity: 1, unit_price: 1030.00, subtotal: 1030.00, updated_at: '2026-12-06T22:00:00Z' },
@@ -221,13 +223,13 @@ async function seedIfEmpty() {
 }
 
 async function exportAllTables() {
-  const tableNames = ['users', 'suppliers', 'products', 'sales', 'sales_items', 'stock_in', 'expenditures'];
+  const tableNames = ['users', 'suppliers', 'products', 'debtors', 'sales', 'sales_items', 'debtor_payments', 'stock_in', 'expenditures'];
   const tables = {};
   for (const name of tableNames) {
     tables[name] = await getAll(name);
   }
   return {
-    app: 'BagShop POS (Netlify + Supabase)',
+    app: 'BagShop POS (GitHub Pages + Supabase)',
     exported_at: ghanaNowStr(),
     timezone: 'Africa/Accra',
     tables
