@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Derflyn's Luggage · BagShop POS</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#163d31">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="login-view" class="login-page">
+    <div class="login-card">
+      <div class="brand-mark">D</div>
+      <p class="eyebrow">OFFLINE + CLOUD SYNC POS · GHANA</p>
+      <h1>Derflyn's Luggage</h1>
+      <p class="muted" style="margin:6px 0 0">Works 100% offline · Auto-backup every 5 hours · Two-way Supabase sync</p>
+      <div id="login-notice" class="notice error hidden"></div>
+      <form id="login-form">
+        <label>Username
+          <input id="login-username" required autocomplete="username">
+        </label>
+        <label>Password
+          <input id="login-password" type="password" required autocomplete="current-password">
+        </label>
+        <button class="button primary wide" type="submit">Sign in</button>
+      </form>
+      <p class="footnote">Change your password anytime in <strong>My account</strong> after signing in.</p>
+    </div>
+  </div>
+
+  <div id="app-shell" class="hidden">
+    <aside id="app-sidebar" class="sidebar">
+      <div class="brand">
+        <span class="brand-icon">D</span>
+        <span><strong>Derflyn's Luggage</strong><small>Offline + Cloud · GH₵</small></span>
+      </div>
+      <nav class="nav" id="sidebar-nav"></nav>
+      <div class="sidebar-bottom">
+        <div id="net-pill" class="status-pill"><span class="status-dot"></span><span id="net-text">Checking...</span></div>
+        <strong id="sidebar-user-name"></strong>
+        <div class="muted" id="sidebar-user-role"></div>
+      </div>
+    </aside>
+    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menu-toggle-btn" class="menu-toggle" type="button" aria-label="Open menu">☰</button>
+          <h2 id="page-title">Overview</h2>
+          <button id="install-app-btn" class="button small secondary hidden" type="button">⬇ Install</button>
+        </div>
+        <div class="topbar-right">
+          <button id="topbar-backup-btn" class="button small orange-btn" type="button" title="Push local changes & pull cloud updates">☁ Sync Now</button>
+          <span class="muted" id="topbar-user-name"></span>
+          <button id="logout-btn" class="button small logout-button" type="button">Log out</button>
+        </div>
+      </header>
+      <div class="content">
+        <div id="app-notice" class="notice hidden"></div>
+        <div id="page-root"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/database.js"></script>
+  <script src="js/supabase-sync.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
