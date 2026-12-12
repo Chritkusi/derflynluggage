@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bagshop-pos-netlify-v7';
+const CACHE_NAME = 'bagshop-pos-netlify-v8';
 const ASSETS = [
   './',
   './index.html',

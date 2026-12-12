@@ -864,7 +864,7 @@
           <div class="receipt-meta">
             <div><strong>Receipt:</strong> #${sale.id}</div>
             <div><strong>Date:</strong> ${esc(sale.sale_date)}</div>
-            <div><strong>Type:</strong> ${esc(sale.sale_type)}</div>
+            <div><strong>Type:</strong> wholesale</div>
             <div><strong>Cashier:</strong> ${esc(uMap[sale.sold_by] || 'Staff')}</div>
             ${sale.customer_name ? `<div><strong>Customer:</strong> ${esc(sale.customer_name)}</div>` : ''}
             <div><strong>Payment:</strong> ${esc(payLabel)}</div>
